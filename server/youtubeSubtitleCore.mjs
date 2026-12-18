@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { getSubtitles } from 'youtube-caption-extractor';
 
 const execFileAsync = promisify(execFile);
 
@@ -125,6 +126,46 @@ except Exception as e:
     print(json.dumps({"available": False, "cues": [], "sourceLang": "", "message": str(e)}))
 `;
 
+async function fetchRawCaptions(videoId) {
+  // 1) Pure Node.js extractor (works on Vercel serverless without Python)
+  for (const lang of ['en', 'ko', 'ja']) {
+    try {
+      const items = await getSubtitles({ videoID: videoId, lang });
+      if (Array.isArray(items) && items.length > 0) {
+        return {
+          available: true,
+          sourceLang: lang,
+          cues: items
+            .map((s) => ({
+              start: Math.round((Number(s.start) || 0) * 100) / 100,
+              duration: Math.max(1.2, Math.round((Number(s.dur) || 3) * 100) / 100),
+              original: String(s.text || '').replace(/\n/g, ' ').trim(),
+            }))
+            .filter((c) => c.original.length > 0),
+        };
+      }
+    } catch {
+      // Try next language or Python fallback
+    }
+  }
+
+  // 2) Local Python youtube-transcript-api fallback
+  try {
+    const { stdout } = await execFileAsync('python', ['-c', PY_FETCH_SCRIPT, videoId], {
+      timeout: 20000,
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    return JSON.parse(stdout.trim());
+  } catch (err) {
+    return {
+      available: false,
+      cues: [],
+      sourceLang: '',
+      message: err instanceof Error ? err.message : '이 영상에는 공개 자막 트랙이 제공되지 않습니다.',
+    };
+  }
+}
+
 export async function getTranslatedSubtitles(videoId, targetLang = 'ko') {
   const cleanId = String(videoId || '').trim();
   if (!cleanId || !/^[a-zA-Z0-9_-]{6,20}$/.test(cleanId)) {
@@ -132,11 +173,7 @@ export async function getTranslatedSubtitles(videoId, targetLang = 'ko') {
   }
 
   try {
-    const { stdout } = await execFileAsync('python', ['-c', PY_FETCH_SCRIPT, cleanId], {
-      timeout: 20000,
-      maxBuffer: 8 * 1024 * 1024,
-    });
-    const parsed = JSON.parse(stdout.trim());
+    const parsed = await fetchRawCaptions(cleanId);
     if (!parsed.available || !Array.isArray(parsed.cues) || parsed.cues.length === 0) {
       return {
         available: false,

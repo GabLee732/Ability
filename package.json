@@ -15,7 +15,8 @@
     "lucide-react": "^1.93.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tailwindcss": "^4.3.5"
+    "tailwindcss": "^4.3.5",
+    "youtube-caption-extractor": "^1.10.3"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
